@@ -533,25 +533,6 @@ class FastWAMPolicy(FastWAM, BasePolicy):
             expert.use_gradient_checkpointing = False
         self.mot.mot_checkpoint_mixed_attn = False
 
-    @torch.no_grad()
-    def _encode_video_latents(
-        self,
-        video_tensor,
-        tiled=False,
-        tile_size=(30, 52),
-        tile_stride=(15, 26),
-    ):
-        """Encode video with the VAE's active mixed-precision dtype."""
-        vae_dtype = next(self.vae.parameters()).dtype
-        video_tensor = video_tensor.to(device=self.device, dtype=vae_dtype)
-        return self.vae.encode(
-            video_tensor,
-            device=self.device,
-            tiled=tiled,
-            tile_size=tile_size,
-            tile_stride=tile_stride,
-        )
-
     def _append_proprio_to_context(self, context, context_mask, proprio):
         """Append proprioception without letting FSDP change its input dtype."""
         if self.proprio_encoder is None or proprio is None:
