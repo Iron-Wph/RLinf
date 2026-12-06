@@ -31,6 +31,7 @@ from torch.distributed.fsdp import (
     OffloadPolicy,
 )
 from torch.distributed.fsdp.wrap import lambda_auto_wrap_policy
+from torch.distributed.tensor import Shard, distribute_tensor
 
 from rlinf.config import validate_fsdp_cfg
 from rlinf.hybrid_engines.fsdp.compat import apply_buffer_dtype_compatibility
@@ -38,7 +39,11 @@ from rlinf.hybrid_engines.fsdp.mixed_precision import (
     build_mixed_precision,
     get_mixed_precision_wrap_policy,
 )
-from rlinf.hybrid_engines.fsdp.utils import apply_fsdp2_to_model, create_device_mesh
+from rlinf.hybrid_engines.fsdp.utils import (
+    apply_fsdp2_to_model,
+    clip_grad_by_total_norm_,
+    create_device_mesh,
+)
 from rlinf.scheduler import Worker
 from rlinf.scheduler.cluster import Cluster
 
@@ -117,6 +122,23 @@ def group_timeout(group: dist.ProcessGroup) -> timedelta:
     raise AssertionError(
         f"no backend of {group} over {list(group._device_types)} exposes a timeout"
     )
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32])
+def test_fsdp2_clip_updates_optimizer_gradient(single_rank_env, dtype):
+    """The optimizer must see the clipped values in its original gradient shard."""
+    mesh = create_device_mesh(1)["fsdp"]
+    param = nn.Parameter(
+        distribute_tensor(torch.zeros(4, dtype=dtype), mesh, [Shard(0)])
+    )
+    param.grad = distribute_tensor(torch.full((4,), 4.0, dtype=dtype), mesh, [Shard(0)])
+    grad = param.grad
+    local_grad = grad.to_local()
+
+    clip_grad_by_total_norm_(param, max_grad_norm=1.0, total_norm=8.0)
+
+    assert param.grad is grad
+    torch.testing.assert_close(local_grad, torch.full_like(local_grad, 0.5))
 
 
 def test_mesh_group_uses_the_configured_timeout(single_rank_env, monkeypatch):
